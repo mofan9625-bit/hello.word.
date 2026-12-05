@@ -1,0 +1,217 @@
+# ==============================================================================
+# Mihomo (Clash.Meta) / Clash Verge Rev 标准配置模板
+# 功能特性：
+#   1. Fake-IP DNS 防泄漏架构与国内外分流解析 (nameserver-policy)
+#   2. TUN 虚拟网卡全局接管（支持 Windows / macOS / Linux）
+#   3. geosite:cn / geoip:cn 国内直连与 AI / 流媒体分流策略组
+# 说明：
+#   - 本文档已做完整脱敏处理，不含任何真实节点、密码或订阅链接。
+#   - 若在 Clash Verge Rev 中使用，可将 dns / tun / rules 片段提取为覆写配置，
+#     或将下方示例 proxies 替换为自有节点后整份导入。
+# ==============================================================================
+
+mixed-port: 7890
+allow-lan: true
+bind-address: "*"
+mode: rule
+log-level: info
+ipv6: false # 关闭全局 IPv6，避免本地双栈环境触发直连泄漏
+unified-delay: true
+tcp-concurrent: true
+find-process-mode: strict
+keep-alive-interval: 15
+global-client-fingerprint: chrome
+
+# 持久化策略组选择与 Fake-IP 映射缓存
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+# 本地控制面板接口（仅监听回环地址，无需配置公网密码）
+external-controller: 127.0.0.1:9090
+
+# 启用 GeoData 规则数据库（通过 CDN 镜像拉取以提升下载成功率）
+geodata-mode: true
+geox-url:
+  geoip: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
+  geosite: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
+  mmdb: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
+  asn: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb"
+
+# 域名嗅探配置：还原仅通过 IP 发起请求的真实域名，确保规则精确命中
+sniffer:
+  enable: true
+  parse-pure-ip: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+  skip-domain:
+    - "Mijia Cloud"
+    - "+.push.apple.com"
+
+# ------------------------------------------------------------------------------
+# DNS 防泄漏配置（Fake-IP 模式）
+# ------------------------------------------------------------------------------
+dns:
+  enable: true
+  listen: 0.0.0.0:1053
+  ipv6: false
+  respect-rules: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  # 局域网、NTP、STUN 及系统连通性检测域名不返回 Fake-IP
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "localhost.ptlogin2.qq.com"
+    - "+.stun.*.*"
+    - "+.ntp.*"
+    - "time.*.com"
+    - "time.*.gov"
+    - "time.*.apple.com"
+    - "+.msftconnecttest.com"
+    - "+.msftncsi.com"
+  # 用于解析 DoH 域名的基础明文 DNS
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  # 默认与节点域名解析统一走国内 DoH，防止代理服务器域名解析循环
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  proxy-server-nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  # 域名分流解析策略：国内走阿里/腾讯 DoH，境外走 Cloudflare/Google DoH
+  nameserver-policy:
+    "geosite:cn,private":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "geosite:geolocation-!cn":
+      - https://dns.cloudflare.com/dns-query
+      - https://dns.google/dns-query
+
+# ------------------------------------------------------------------------------
+# TUN 虚拟网卡配置
+# Windows 在 Clash Verge Rev 中需先安装并开启 Service Mode
+# ------------------------------------------------------------------------------
+tun:
+  enable: true
+  stack: system # Windows 推荐 system 或 mixed；macOS / Linux 可用 gvisor 或 mixed
+  mtu: 1500
+  dns-hijack:
+    - "any:53"
+    - "tcp://any:53"
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: true
+
+# ------------------------------------------------------------------------------
+# 示例节点占位（使用前请替换为真实节点，或通过 Clash Verge Rev 合并配置注入）
+# ------------------------------------------------------------------------------
+proxies:
+  - name: "Example-VLESS-Reality"
+    type: vless
+    server: example.com
+    port: 443
+    uuid: 00000000-0000-0000-0000-000000000000
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    servername: www.example.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: REPLACE_WITH_YOUR_PUBLIC_KEY
+      short-id: 00000000
+
+  - name: "Example-Trojan-Node"
+    type: trojan
+    server: node.example.org
+    port: 443
+    password: REPLACE_WITH_YOUR_PASSWORD
+    sni: node.example.org
+    udp: true
+
+# ------------------------------------------------------------------------------
+# 策略组配置
+# ------------------------------------------------------------------------------
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    proxies:
+      - "♻️ 自动选择"
+      - "Example-VLESS-Reality"
+      - "Example-Trojan-Node"
+      - "DIRECT"
+
+  - name: "♻️ 自动选择"
+    type: url-test
+    url: "http://cp.cloudflare.com/generate_204"
+    interval: 300
+    tolerance: 50
+    proxies:
+      - "Example-VLESS-Reality"
+      - "Example-Trojan-Node"
+
+  - name: "🤖 AI 服务"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - "Example-VLESS-Reality"
+      - "Example-Trojan-Node"
+
+  - name: "🎬 流媒体"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - "Example-VLESS-Reality"
+      - "Example-Trojan-Node"
+
+  - name: "🎯 全球直连"
+    type: select
+    proxies:
+      - "DIRECT"
+      - "🚀 节点选择"
+
+  - name: "🐟 漏网之鱼"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - "🎯 全球直连"
+
+# ------------------------------------------------------------------------------
+# 分流规则（自上而下匹配）
+# ------------------------------------------------------------------------------
+rules:
+  # 1. 局域网与私有地址直连（确保 NAS / 打印机 / SSH 正常互访）
+  - GEOSITE,private,🎯 全球直连
+  - GEOIP,private,🎯 全球直连,no-resolve
+
+  # 2. 拦截非直连 QUIC (UDP 443)，强制浏览器回落至 TCP/TLS 提升稳定性
+  - AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,cn)))),REJECT
+
+  # 3. AI 与研发服务分流
+  - GEOSITE,openai,🤖 AI 服务
+  - GEOSITE,anthropic,🤖 AI 服务
+  - DOMAIN-SUFFIX,chatgpt.com,🤖 AI 服务
+  - DOMAIN-SUFFIX,claude.ai,🤖 AI 服务
+  - DOMAIN-SUFFIX,gemini.google.com,🤖 AI 服务
+
+  # 4. 流媒体平台分流
+  - GEOSITE,youtube,🎬 流媒体
+  - GEOSITE,netflix,🎬 流媒体
+  - GEOSITE,disney,🎬 流媒体
+  - GEOSITE,spotify,🎬 流媒体
+
+  # 5. 国内域名与国内 IP 直连
+  - GEOSITE,cn,🎯 全球直连
+  - GEOIP,CN,🎯 全球直连,no-resolve
+
+  # 6. 其余未命中规则流量走默认策略组
+  - MATCH,🐟 漏网之鱼
